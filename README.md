@@ -1,7 +1,7 @@
 # LLM Agents That Play Games
 
 What goes wrong when a language model plays a text game, and how much of it can be fixed without a bigger model. Solo
-project from my master's at Leiden University, by Kevin Bretz. This repository is
+project for the Agentic LLMs course at Leiden University, by Kevin Bretz. This repository is
 [BALROG](https://github.com/balrog-ai/BALROG) (MIT license, see `LICENSE`, its original README is `BALROG_README.md`)
 plus my work in `assignment/`: `assignment.py` (two agents and every command, in one file), `prompts.md` (the prompts)
 and `results/` (the result tables). The step by step logs of all runs are on Hugging Face:
