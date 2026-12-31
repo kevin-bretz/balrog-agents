@@ -1,115 +1,73 @@
-<p align="center">
-  <a href="https://balrogai.com">
-    <img src="docs/imgs/balrog_banner.png" width="50%" alt="BALROG Agent" />
-  </a>
-</p>
+# LLM Agents That Play Games
 
----
+What goes wrong when a language model plays a text game, and how much of it can be fixed without a bigger model. Solo
+project from my master's at Leiden University, by Kevin Bretz. This repository is
+[BALROG](https://github.com/balrog-ai/BALROG) (MIT license, see `LICENSE`, its original README is `BALROG_README.md`)
+plus my work in `assignment/`: `assignment.py` (two agents and every command, in one file), `prompts.md` (the prompts)
+and `results/` (the result tables). The step by step logs of all runs are on Hugging Face:
+[kevin-bretz/balrog-agents](https://huggingface.co/datasets/kevin-bretz/balrog-agents).
 
-# BALROG: Benchmarking Agentic LLM and VLM Reasoning On Games
+## Results
 
-BALROG is a novel benchmark evaluating agentic LLM and VLM capabilities on long-horizon interactive tasks using reinforcement learning environments. Check out how current models fare on our [leaderboard](https://balrogai.com). You can read more about BALROG in our [paper](https://arxiv.org/abs/2411.13543).
+Small models often know what to do but repeat the same move while nothing changes. The `custom` agent accepts answers
+that are almost a valid move, warns the model when it is going in circles, and replaces a move that keeps looping.
+The table shows the share of BabyAI tasks solved in percent, over 150 episodes per cell (100 for Gemma).
 
-## Features
+| Model | BALROG's naive agent | `custom` agent |
+|---|---|---|
+| Qwen2.5 1.5B | 21 | 23 |
+| Qwen2.5 7B | 30 | 44 |
+| Llama 3.1 8B | 34 | 35 |
+| Gemma 4 26B | 73 | 68 |
 
-- Comprehensive evaluation of agentic abilities
-- Support for both language and vision-language models
-- Integration with popular AI APIs and local deployment
-- Easy integration for custom agents, new environments and new models
+Only Qwen2.5 7B clearly gains, because it is the one that loops, and the warning alone (with the parsing fix, 50 episodes) scores the same as all three fixes
+together. The other differences are within the noise. On Baba Is AI and TextWorld the agent did not help. The
+`reflexion` agent, which also writes itself a lesson after every episode, is in `ex3_matrix.csv`.
 
-## Installation
+## 1. Setup (Linux or WSL, Python 3.10)
 
-We advise using conda for the installation
+1. `sudo apt-get install -y build-essential cmake ninja-build flex bison libbz2-dev git curl wget unzip pkg-config libglib2.0-0 libgl1`
+2. `curl -LsSf https://astral.sh/uv/install.sh | sh`, then `uv venv --python 3.10 ~/balrog-venv && source ~/balrog-venv/bin/activate`
+3. Download the code and install it:
 
-```bash
-conda create -n balrog python=3.10 -y
-conda activate balrog
+       git clone https://github.com/kevin-bretz/balrog-agents
+       cd balrog-agents
+       uv pip install -e . && uv pip install "setuptools<81" && balrog-post-install
 
-git clone https://github.com/balrog-ai/BALROG.git
-cd BALROG
-pip install -e .
-balrog-post-install
-```
+4. Local models: install [Ollama](https://ollama.com), `ollama pull` the models listed at the top of
+   `assignment/assignment.py` and start it with
+   `OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 ollama serve`
+   (the default 4k context silently cuts BALROG's prompts). If Ollama runs on another machine, set `OLLAMA_URL`
+   (default `http://localhost:11434/v1`).
+5. Cloud models (free tiers only): put `GEMINI_API_KEY=...` and `GROQ_API_KEY=...` in a file `keys.env` one folder above
+   this one.
 
-On Mac make sure you have `wget` installed for the `balrog-post-install`
+## 2. Reproducing the results
 
-## Docker
+Run these commands in the repository folder, with the environment active.
 
-We have provided some docker images. Please see the [relevant README](docker/README.md).
+    python assignment/assignment.py sweep ex1        # the naive agent, every model and game
+    python assignment/assignment.py sweep ex2        # the custom agent, its ablations and chain of thought
+    python assignment/assignment.py sweep ex3        # the reflexion agent
+    python assignment/assignment.py collect ex2      # write the result table of finished runs
+    python assignment/assignment.py failures ex2     # share of invalid answers and of steps spent stuck
+    python assignment/assignment.py peek DIR goto 0  # read one episode step by step
 
-## ⚡️ Evaluate using vLLM locally
+A sweep continues where it stopped. To look at my runs instead of repeating them, download the logs and unpack them into
+`assignment/results/` as shown on the [dataset card](https://huggingface.co/datasets/kevin-bretz/balrog-agents). All
+other commands are listed at the top of `assignment.py`.
 
-We support running LLMs/VLMs locally using [vLLM](https://github.com/vllm-project/vllm). You can spin up a vLLM client and evaluate your agent on BALROG in the following way:
+## 3. Changes to BALROG (see `git diff` against the first commit)
 
-```bash
-pip install vllm numpy==1.23
-vllm serve meta-llama/Llama-3.2-1B-Instruct --port 8080
+* `balrog/agents/__init__.py`: `agent.type=custom` and `agent.type=reflexion` load the agents from `assignment/assignment.py`.
+* `balrog/config/config.yaml`: the settings of the two agents, a pause before every call and a reasoning effort.
+* `balrog/evaluator.py`: tells the agent when an episode starts and ends, and plays the episodes in an order that lets the
+  reflexion agent read the lesson of the previous one.
+* `balrog/client.py`: a client for any OpenAI-compatible API, a longer wait for free tiers, and an error instead of an
+  empty answer when the retries run out.
+* `balrog/environments/textworld/base.py`: commands are cut to 200 characters, because longer ones crashed the game.
 
-python eval.py \
-  agent.type=naive \
-  agent.max_image_history=0 \
-  agent.max_text_history=16 \
-  eval.num_workers=32 \
-  client.client_name=vllm \
-  client.model_id=meta-llama/Llama-3.2-1B-Instruct \
-  client.base_url=http://0.0.0.0:8080/v1
-```
+## Notes
 
-On Mac you might have to first export the following to suppress some fork() errors:
-
-```
-export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
-```
-
-Check out [vLLM](https://github.com/vllm-project/vllm) for more options on how to serve your models fast and efficiently.
-
-## 🛜 Evaluate using API
-
-We support how of the box clients for OpenAI, Anthropic and Google Gemini APIs. If you want to evaluate an agent using one of these APIs, you first have to set up your API key in one of two ways:
-
-You can either directly export it:
-
-```bash
-export OPENAI_API_KEY=<KEY>
-export ANTHROPIC_API_KEY=<KEY>
-export GEMINI_API_KEY=<KEY>
-```
-
-Or you can modify the `SECRETS` file, adding your api keys.
-
-You can then run the evaluation with:
-
-```bash
-python eval.py \
-  agent.type=naive \
-  agent.max_image_history=0 \
-  agent.max_text_history=16 \
-  eval.num_workers=16 \
-  client.client_name=openai \
-  client.model_id=gpt-4o-mini-2024-07-18
-```
-
-## Documentation
-
-- [Evaluation Guide](https://github.com/balrog-ai/BALROG/blob/main/docs/evaluation.md) - Detailed instructions for various evaluation scenarios
-- [Agent Development](https://github.com/balrog-ai/BALROG/blob/main/docs/agents.md) - Tutorial on creating custom agents
-- [Few Shot Learning](https://github.com/balrog-ai/BALROG/blob/main/docs/few_shot_learning.md) - Instructions on how to run Few Shot Learning
-
-We welcome contributions! Please see our [Contributing Guidelines](https://github.com/balrog-ai/BALROG/blob/main/docs/contribution.md) for details.
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Citation
-
-If you use BALROG in any of your work, please cite:
-
-```
-@article{paglieri2024balrog,
-  title={Benchmarking Agentic LLM and VLM Reasoning On Games},
-  author={Paglieri, Davide and Cupia{\l}, Bart{\l}omiej and Coward, Sam and Piterbarg, Ulyana and Wo{\l}czyk, Maciej and Khan, Akbir and Pignatelli, Eduardo and Kuci{\'n}ski, {\L}ukasz and Pinto, Lerrel and Fergus, Rob and Foerster, Jakob Nicolaus and Parker-Holder, Jack and Rockt{\"a}schel, Tim},
-  journal={arXiv preprint arXiv:2411.13543},
-  year={2024}
-}
-```
+* The models play at temperature 1, so scores change a little between runs.
+* The upstream CI workflows are left out.

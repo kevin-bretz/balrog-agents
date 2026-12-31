@@ -52,6 +52,7 @@ class LLMClientWrapper:
         self.client_kwargs = {**client_config.generate_kwargs}
         self.max_retries = client_config.max_retries
         self.delay = client_config.delay
+        self.min_delay = client_config.min_delay
         self.alternate_roles = client_config.alternate_roles
 
     def generate(self, messages):
@@ -84,11 +85,12 @@ class LLMClientWrapper:
         retries = 0
         while retries < self.max_retries:
             try:
+                time.sleep(self.min_delay)  # pause between calls, to stay under the rate limits of free API tiers
                 return func(*args, **kwargs)
             except Exception as e:
                 retries += 1
                 logger.error(f"Retryable error during {func.__name__}: {e}. Retry {retries}/{self.max_retries}")
-                sleep_time = self.delay * (2 ** (retries - 1))  # Exponential backoff
+                sleep_time = min(self.delay * (2 ** (retries - 1)), 60)  # Exponential backoff, at most a minute
                 time.sleep(sleep_time)
         raise Exception(f"Failed to execute {func.__name__} after {self.max_retries} retries.")
 
@@ -165,6 +167,9 @@ class OpenAIWrapper(LLMClientWrapper):
         if not self._initialized:
             if self.client_name.lower() == "vllm":
                 self.client = OpenAI(api_key="EMPTY", base_url=self.base_url)
+            elif self.client_name.lower() == "compat":
+                # Any OpenAI-compatible API (Mistral, Groq, Cerebras, ...): base_url from the config, key from COMPAT_API_KEY
+                self.client = OpenAI(api_key=os.environ["COMPAT_API_KEY"], base_url=self.base_url)
             elif self.client_name.lower() == "nvidia" or self.client_name.lower() == "xai":
                 if not self.base_url or not self.base_url.strip():
                     raise ValueError("base_url must be provided when using NVIDIA or XAI client")
@@ -218,6 +223,10 @@ class OpenAIWrapper(LLMClientWrapper):
             if temperature is not None:
                 api_kwargs["temperature"] = temperature
 
+            # reasoning models (gpt-oss, qwen3) accept a reasoning effort: low, medium or high
+            if self.client_kwargs.get("reasoning_effort") is not None:
+                api_kwargs["reasoning_effort"] = self.client_kwargs["reasoning_effort"]
+
             response = self.client.chat.completions.create(**api_kwargs)
 
             if response is None:
@@ -231,6 +240,10 @@ class OpenAIWrapper(LLMClientWrapper):
                 raise RuntimeError(f"Missing message in response: {response!r}")
 
             content = getattr(msg, "content", None)
+            if not content and response.choices[0].finish_reason == "length":
+                # a reasoning model (DeepSeek-R1) used the whole token budget for thinking: no action this step,
+                # BALROG will play the default action, like for any other invalid answer (no point in retrying)
+                return response, ""
             if not content:
                 raise RuntimeError(f"Empty content in response: {response!r}")
 
@@ -283,6 +296,9 @@ class GoogleGenerativeAIWrapper(LLMClientWrapper):
                     thinking_budget=thinking_budget,
                     include_thoughts=True,
                 )
+            elif isinstance(thinking_budget, str):
+                # Gemini 3 models take a thinking level (minimal, low, medium, high) instead of a token budget
+                thinking_config = types.ThinkingConfig(thinking_level=thinking_budget, include_thoughts=True)
             elif thinking_budget is not None:
                 logger.warning(
                     "Ignoring non-integer thinking_budget=%r for Google Generative AI client; "
@@ -504,16 +520,10 @@ class GoogleGenerativeAIWrapper(LLMClientWrapper):
                     reasoning=reasoning,
                 )
         except Exception as e:
-            logger.error(f"API call failed after {self.max_retries} retries: {e}. Returning empty completion.")
-            # Return a default response indicating failure
-            return LLMResponse(
-                model_id=self.model_id,
-                completion="",
-                stop_reason="error_max_retries",
-                input_tokens=0, # Assuming 0 tokens consumed if call failed
-                output_tokens=0,
-                reasoning=None,
-            )
+            # Our change: fail the episode like the OpenAI client does. Returning an empty completion here made episodes
+            # continue with the game's default action after the daily quota was reached, which gave meaningless results.
+            logger.error(f"API call failed after {self.max_retries} retries: {e}.")
+            raise
 
 
 class ClaudeWrapper(LLMClientWrapper):
@@ -796,7 +806,7 @@ def create_llm_client(client_config):
 
     def client_factory():
         client_name_lower = client_config.client_name.lower()
-        if "openai" in client_name_lower or "vllm" in client_name_lower or "nvidia" in client_name_lower or "xai" in client_name_lower:
+        if "openai" in client_name_lower or "vllm" in client_name_lower or "nvidia" in client_name_lower or "xai" in client_name_lower or "compat" in client_name_lower:
             # NVIDIA and XAI use OpenAI-compatible API, so we use the OpenAI wrapper
             return OpenAIWrapper(client_config)
         elif "gemini" in client_name_lower:

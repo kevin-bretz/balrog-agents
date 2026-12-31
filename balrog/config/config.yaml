@@ -6,6 +6,11 @@ agent:
   max_cot_history: 1     # Maximum number of chain-of-thought steps to keep in history (if using 'cot' type of agent)
   max_icl_history: 1000   # Maximum number of ICL steps to keep in history (if using 'few_shot' type of agent)
   cache_icl: False
+  fix_actions: True      # custom/reflexion agents: search the answer for a valid action instead of requiring an exact match
+  loop_feedback: True    # custom/reflexion agents: warn the LLM when its actions loop without the observation changing
+  break_loops: True      # custom/reflexion agents: replace an action that keeps looping by another valid action
+  max_lessons: 5         # reflexion agent: how many lessons of earlier episodes of the task are shown
+  reflect_steps: 12      # reflexion agent: how many of the last steps the LLM sees when it writes the lesson
 
 eval:
   output_dir: "results"  # Directory where evaluation results will be saved
@@ -32,10 +37,12 @@ client:
   generate_kwargs:
     temperature: 1.0            # Sampling temperature. If null the API default temperature is used instead
     max_tokens: 8192            # Max tokens to generate in the response
-    thinking_budget: null       # Thinking budget. Set to a number of tokens to control.
+    thinking_budget: null       # Thinking budget. Set to a number of tokens to control (Gemini 3: a thinking level such as minimal).
+    reasoning_effort: null      # low, medium or high for OpenAI-compatible reasoning models (gpt-oss, qwen3); null = API default
   timeout: 60                   # Timeout for API requests in seconds
   max_retries: 5                # Max number of retries for failed API calls
   delay: 2                      # Exponential backoff factor between retries in seconds
+  min_delay: 0                  # Seconds to wait before every API call (rate limiting for free API tiers)
   alternate_roles: False        # Whether the client requires alternating between the agent and the environment
 
 envs:

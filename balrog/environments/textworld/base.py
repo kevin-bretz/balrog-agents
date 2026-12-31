@@ -123,6 +123,7 @@ class TextWorldWrapper(gym.Wrapper):
         return self.textworld_process_obsv(obs)
 
     def step(self, action):
+        action = action.strip()[:200]   # longer "commands" (rambling LLM output) overflow the 256-byte buffer of the game interpreter and crash it
         obs, reward, done, info = self.env.step(action)
         obs = self.filter_objective(obs, info)
 

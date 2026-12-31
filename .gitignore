@@ -167,3 +167,7 @@ cython_debug/
 tw-games.zip
 /records
 /records.zip
+
+# run logs, hosted on Hugging Face (see README)
+assignment/results/ex*/
+keys.env

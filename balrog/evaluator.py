@@ -60,6 +60,10 @@ class EvaluatorManager:
                         logging.info(f"Skipping completed task: {env_name}, {task}, episode {episode_idx}")
                     else:
                         self.tasks.append((env_name, task, episode_idx))
+        # episode-major order (all first episodes of every task, then all second ones, ...), so that with parallel
+        # workers an episode does not start before the previous episode of the same task has finished: the reflexion
+        # agent reads the lessons of the previous episodes. With one worker nothing changes.
+        self.tasks.sort(key=lambda item: item[2])
         self.num_workers = config.eval.num_workers
 
     def run(self, agent_factory):
@@ -89,11 +93,15 @@ class EvaluatorManager:
         results = defaultdict(list)
         total_episodes = len(self.tasks)
         with tqdm(total=total_episodes, desc="Evaluating Episodes", position=0) as pbar:
+            agent = agent_factory.create_agent()   # one agent for all episodes, like a parallel worker (needed for memory across episodes)
             for env_name, task, episode_idx in self.tasks:
                 evaluator = self.env_evaluators[env_name]
-                agent = agent_factory.create_agent()
-                episode_log = evaluator.run_episode(task, agent, position=1, episode_idx=episode_idx)
-                results[env_name].append(episode_log)
+                try:
+                    episode_log = evaluator.run_episode(task, agent, position=1, episode_idx=episode_idx)
+                    results[env_name].append(episode_log)
+                except Exception as e:
+                    # like the parallel workers: log the error and go on with the next episode
+                    logging.error(f"Error in task {task}, episode {episode_idx}: {e}\n{traceback.format_exc()}")
                 pbar.update(1)
         return results
 
@@ -274,6 +282,8 @@ class Evaluator:
         if self.env_name == "babyai":
             instructions = obs["mission"]
         agent.prompt_builder.update_instruction_prompt(env.get_instruction_prompt(instructions=instructions))
+        if hasattr(agent, "start_episode"):
+            agent.start_episode(task, env.env.language_action_space)   # our custom and reflexion agents need the valid actions
 
         episode_return = 0.0
 
@@ -366,6 +376,8 @@ class Evaluator:
             episode_log["num_steps"] = step + 1
             episode_log["failed_candidates"] = env.failed_candidates
             episode_log.update(env.get_stats())
+            if hasattr(agent, "end_episode"):
+                agent.end_episode(episode_log["progression"])   # the reflexion agent writes its lesson here
             episode_log["process_num"] = process_num
             episode_log["seed"] = seed
             episode_log["agent"] = OmegaConf.to_container(self.config.agent, resolve=True)
